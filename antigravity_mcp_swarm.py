@@ -52,7 +52,7 @@ except ImportError as _exc:
         "'pip install antigravity-mcp-swarm' or run via 'uvx antigravity-mcp-swarm'."
     ) from _exc
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 _IS_WINDOWS = _core.IS_WINDOWS
 _DEFAULT_BASE = Path(_core.default_user_tmp_dir("antigravity-swarm"))
@@ -1140,6 +1140,73 @@ def _validate_agy_params(
 
 
 # ---------------------------------------------------------------------------
+# Model discovery (`agy models`)
+# ---------------------------------------------------------------------------
+_MODELS_PROBE_TIMEOUT = 15.0
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def _parse_agy_models_output(stdout: str) -> List[Dict[str, Any]]:
+    models: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for raw_line in (stdout or "").splitlines():
+        cleaned = _ANSI_ESCAPE_RE.sub("", raw_line)
+        if "\r" in cleaned:
+            cleaned = cleaned.rsplit("\r", 1)[-1]
+        line = cleaned.strip()
+        if not line:
+            continue
+        if line.lower().startswith("fetching "):
+            continue
+        if "\t" in line:
+            slug, display = line.split("\t", 1)
+        else:
+            parts = re.split(r"\s{2,}", line, maxsplit=1)
+            slug = parts[0]
+            display = parts[1] if len(parts) > 1 else ""
+        slug = slug.strip()
+        display = display.strip()
+        if not slug or any(ch.isspace() for ch in slug):
+            continue
+        if slug in seen_ids:
+            continue
+        seen_ids.add(slug)
+        models.append(
+            _core.clean_none({
+                "id": slug,
+                "display_name": display or None,
+            })
+        )
+    return models
+
+
+def _list_agy_models(
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    timeout: float = _MODELS_PROBE_TIMEOUT,
+) -> Dict[str, Any]:
+    del params
+    rc, stdout, stderr = _HOOKS.run_cli_capture(
+        _exec_argv(["agy", "models"]),
+        timeout=timeout,
+    )
+    if rc != 0:
+        detail = (stderr or stdout or "").strip()[-300:]
+        suffix = f": {detail}" if detail else ""
+        raise RuntimeError(f"agy models exited with code {rc}{suffix}")
+    models = _parse_agy_models_output(stdout)
+    if not models:
+        detail = (stderr or stdout or "").strip()[-300:]
+        suffix = f" ({detail})" if detail else ""
+        raise RuntimeError(f"agy models returned no parseable models{suffix}")
+    return _core.clean_none({
+        "models": models,
+        "default_model": _resolve_model({}),
+        "source": "cli",
+    })
+
+
+# ---------------------------------------------------------------------------
 # Server instructions, Tool definitions & Resources
 # ---------------------------------------------------------------------------
 SERVER_INSTRUCTIONS = (
@@ -1189,7 +1256,8 @@ _AGY_COMMON_OVERRIDE_PROPERTIES: Dict[str, Any] = {
         "type": "string",
         "description": (
             "Optional model override (e.g. 'gemini-4-neon-high', 'gemini-4-neon', "
-            "'gemini-3.8-flash-medium', 'claude-opus-5-5-high')."
+            "'gemini-3.8-flash-medium', 'claude-opus-5-5-high'). Call "
+            "antigravity_models to list exact available model slugs."
         ),
     },
     "effort": {
@@ -1352,6 +1420,7 @@ _AGY_WAIT_OUTPUT_SCHEMA = _core.make_wait_output_schema(
     "conversation_id", extra_task_properties=_AGY_EXTRA_RESULT_SCHEMA
 )
 _AGY_CANCEL_OUTPUT_SCHEMA = _core.make_cancel_output_schema()
+_AGY_MODELS_OUTPUT_SCHEMA = _core.make_models_output_schema()
 
 TOOLS = [
     {
@@ -1530,6 +1599,26 @@ TOOLS = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "antigravity_models",
+        "description": (
+            "List available Antigravity (`agy`) model slugs and display names "
+            "(queried live from `agy models`). Use this before passing a `model` "
+            "override to antigravity / antigravity_async / antigravity_reply."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+        "outputSchema": _AGY_MODELS_OUTPUT_SCHEMA,
+        "annotations": {
+            "title": "List Available Antigravity Models",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+    },
 ]
 
 RESOURCES = [
@@ -1543,6 +1632,12 @@ RESOURCES = [
         "uri": "antigravity-swarm:///config",
         "name": "Server Config",
         "description": "Current server-level Antigravity CLI defaults.",
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "antigravity-swarm:///models",
+        "name": "Available Models",
+        "description": "Available Antigravity (`agy`) model slugs and display names.",
         "mimeType": "application/json",
     },
     {
@@ -1597,6 +1692,11 @@ class AntigravityBackend(_core.SwarmBackend):
         self, args: Dict[str, Any], *, is_reply: bool = False
     ) -> Optional[str]:
         return _validate_agy_params(args, is_reply=is_reply)
+
+    def list_models(
+        self, params: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        return _list_agy_models(params)
 
     def build_command(self, params: Dict[str, Any]) -> Tuple[List[str], Optional[str]]:
         return _build_command(params)

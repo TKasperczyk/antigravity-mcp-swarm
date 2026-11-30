@@ -31,6 +31,7 @@ Run multiple Antigravity (`agy`) agents concurrently from Claude Code or any MCP
 | `antigravity_status` | Live read-only peek: tools called, last tool call, permission mode, tool errors, cumulative token usage, warnings, and failure cause |
 | `antigravity_wait` | Block until multiple tasks complete and return results or structured failure details |
 | `antigravity_cancel` | Kill a running async task and its child process tree (preserves worktree for inspection); if already completed or failed, preserves and reports that outcome |
+| `antigravity_models` | List available Antigravity (`agy`) model slugs and display names (queried live via `agy models`) |
 
 ## Installation
 
@@ -126,6 +127,7 @@ Boolean server flags can be explicitly overridden to `false` on any individual t
 |-----|-------------|
 | `antigravity-swarm:///server-info` | Version, capabilities, directories, CLI protocol contract |
 | `antigravity-swarm:///config` | Current server-level CLI defaults |
+| `antigravity-swarm:///models` | Available Antigravity (`agy`) model slugs and display names |
 | `antigravity-swarm:///tasks` | All known tasks and their state, usage, tool errors, and failure details |
 
 ## Environment variables

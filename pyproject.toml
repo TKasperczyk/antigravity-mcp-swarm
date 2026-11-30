@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "antigravity-mcp-swarm"
-version = "0.1.0"
+version = "0.2.0"
 description = "Parallel Antigravity (agy) MCP server with live task monitoring, batch wait, worktree isolation, and MCP Tasks support"
 readme = "README.md"
 license = {text = "MIT"}
@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "mcp-swarm-core>=0.1.0,<0.2",
+    "mcp-swarm-core>=0.2.0,<0.3",
 ]
 
 [project.urls]

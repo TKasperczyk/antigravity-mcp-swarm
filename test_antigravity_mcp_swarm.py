@@ -601,6 +601,7 @@ def test_all_six_tools_happy_and_error_paths_schema_and_tasks_extension():
         "antigravity_status",
         "antigravity_wait",
         "antigravity_cancel",
+        "antigravity_models",
     }
 
     echo_script = make_fake_agy_script(
@@ -844,7 +845,7 @@ def test_stdio_end_to_end_and_version_flag():
     frames = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
     assert [f["id"] for f in frames] == [1, 2, 3, 4]
     assert frames[0]["result"]["serverInfo"]["name"] == "antigravity-mcp-swarm"
-    assert len(frames[2]["result"]["tools"]) == 6
+    assert len(frames[2]["result"]["tools"]) == 7
     cfg = json.loads(frames[3]["result"]["contents"][0]["text"])
     assert cfg["server_defaults"]["model"] == "gemini-4-neon-high"
     assert cfg["server_defaults"]["effort"] == "high"
@@ -870,6 +871,71 @@ def test_stdio_end_to_end_and_version_flag():
             assert json.loads(p2.stdout.strip())["result"] == {}
         finally:
             Path(tmp_log).unlink(missing_ok=True)
+
+
+def test_antigravity_models_tool_and_resource():
+    tools_by_name = {t["name"]: t for t in m.TOOLS}
+    assert "antigravity_models" in tools_by_name
+    assert tools_by_name["antigravity_models"]["annotations"]["readOnlyHint"] is True
+
+    fake_models = make_fake_agy_script(
+        "fake_agy_models.py",
+        """
+import sys
+assert sys.argv[1:] == ["models"], f"unexpected argv: {sys.argv[1:]}"
+sys.stderr.write("Fetching available models...\\n")
+print("\\r\\x1b[2Kgemini-4-neon-xhigh\\tGemini 4 Neon (XHigh)")
+print("gemini-4-hydrogen-xhigh   Gemini 4 Hydrogen (XHigh)")
+print("gemini-4-neon-xhigh\\tDuplicate Should Dedupe")
+print("Fetching available models...")
+""",
+    )
+    fake_fail = make_fake_agy_script(
+        "fake_agy_models_fail.py",
+        "import sys; sys.stderr.write('not logged in\\n'); sys.exit(1)\n",
+    )
+
+    saved_defs = {k: (list(v) if isinstance(v, list) else v) for k, v in m.SERVER_DEFAULTS.items()}
+    try:
+        m.SERVER_DEFAULTS["model"] = "gemini-4-neon-xhigh"
+        with with_fake_agy(fake_models):
+            res = send_req(
+                "tools/call", {"name": "antigravity_models", "arguments": {}}
+            ).responses()[0]["result"]
+            assert res["isError"] is False
+            validate_against_schema(
+                res["structuredContent"], tools_by_name["antigravity_models"]["outputSchema"]
+            )
+            sc = res["structuredContent"]
+            assert sc["source"] == "cli"
+            assert sc["default_model"] == "gemini-4-neon-xhigh"
+            assert sc["models"] == [
+                {"id": "gemini-4-neon-xhigh", "display_name": "Gemini 4 Neon (XHigh)"},
+                {"id": "gemini-4-hydrogen-xhigh", "display_name": "Gemini 4 Hydrogen (XHigh)"},
+            ]
+            assert "gemini-4-neon-xhigh (Gemini 4 Neon (XHigh))" in res["content"][0]["text"]
+
+            rres = send_req(
+                "resources/read", {"uri": "antigravity-swarm:///models"}
+            ).responses()[0]["result"]
+            rpayload = json.loads(rres["contents"][0]["text"])
+            assert len(rpayload["models"]) == 2
+
+        with with_fake_agy(fake_fail):
+            err_res = send_req(
+                "tools/call", {"name": "antigravity_models", "arguments": {}}
+            ).responses()[0]["result"]
+            assert err_res["isError"] is True
+            assert err_res["structuredContent"]["models"] == []
+            assert "not logged in" in err_res["structuredContent"]["error"]
+
+            res_err = send_req(
+                "resources/read", {"uri": "antigravity-swarm:///models"}
+            ).responses()[0]["error"]
+            assert res_err["code"] == -32603
+    finally:
+        m.SERVER_DEFAULTS.clear()
+        m.SERVER_DEFAULTS.update(saved_defs)
 
 
 def _run_all():
